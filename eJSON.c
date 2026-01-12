@@ -355,13 +355,27 @@ static void eJSON_AppendEscaped(eJSON_Buffer *b, const char *s)
     eJSON_AppendChar(b, '"');
     while (*s) {
         switch (*s) {
-            case '"':  eJSON_Append(b, "\\\""); break;
-            case '\\': eJSON_Append(b, "\\\\"); break;
-            case '\b': eJSON_Append(b, "\\b");  break;
-            case '\f': eJSON_Append(b, "\\f");  break;
-            case '\n': eJSON_Append(b, "\\n");  break;
-            case '\r': eJSON_Append(b, "\\r");  break;
-            case '\t': eJSON_Append(b, "\\t");  break;
+            case '"':
+                eJSON_Append(b, "\\\"");
+                break;
+            case '\\':
+                eJSON_Append(b, "\\\\");
+                break;
+            case '\b':
+                eJSON_Append(b, "\\b");
+                break;
+            case '\f':
+                eJSON_Append(b, "\\f");
+                break;
+            case '\n':
+                eJSON_Append(b, "\\n");
+                break;
+            case '\r':
+                eJSON_Append(b, "\\r");
+                break;
+            case '\t':
+                eJSON_Append(b, "\\t");
+                break;
             default:
                 if ((unsigned char)*s < 0x20) {
                     char tmp[7];
@@ -491,21 +505,28 @@ static eJSON* parse_value(char **p, size_t *remaining);
  */
 static char* parse_string(char **p, size_t *remaining)
 {
-    if(**p!='"') {
+    if (!*remaining || **p != '"') {
         return NULL;
     }
+
     (*p)++;
     (*remaining)--;
     char *start = *p;
-    while(*remaining && **p!='"') {
+
+    while (*remaining && **p != '"') {
+        if (**p == '\0') {
+            return NULL;    // cannot read beyond null
+        }
         (*p)++;
         (*remaining)--;
     }
-    if(**p=='"') {
-        **p='\0';
-        (*p)++;
-        (*remaining)--;
+
+    if (!*remaining || **p != '"') {
+        return NULL;    // unterminated string
     }
+    **p = '\0';
+    (*p)++;
+    (*remaining)--;
     return start;
 }
 
@@ -541,37 +562,53 @@ static double parse_number(char **p, size_t *remaining)
  */
 static eJSON* parse_object(char **p, size_t *remaining)
 {
-    if(**p!='{') {
+    if (!*remaining || **p != '{') {
         return NULL;
     }
     (*p)++;
     (*remaining)--;
-    eJSON *obj = eJSON_AddObject(NULL,NULL);
-    skip_whitespace(p,remaining);
-    while(*remaining && **p!='}') {
-        char *key = parse_string(p,remaining);
-        skip_whitespace(p,remaining);
-        if(**p==':') {
-            (*p)++;
-            (*remaining)--;
+    eJSON *obj = eJSON_AddObject(NULL, NULL);
+
+    skip_whitespace(p, remaining);
+    while (*remaining && **p != '}') {
+        char *key = parse_string(p, remaining);
+        if (!key) {
+            eJSON_Delete(obj);
+            return NULL;
         }
-        skip_whitespace(p,remaining);
-        eJSON *val = parse_value(p,remaining);
-        if(val) {
-            val->key = key;
+
+        skip_whitespace(p, remaining);
+        if (!*remaining || **p != ':') {
+            eJSON_Delete(obj);
+            return NULL;
         }
-        eJSON_AddChild(obj,val);
-        skip_whitespace(p,remaining);
-        if(**p==',') {
-            (*p)++;
-            (*remaining)--;
-            skip_whitespace(p,remaining);
-        }
-    }
-    if(**p=='}') {
         (*p)++;
         (*remaining)--;
+
+        skip_whitespace(p, remaining);
+        eJSON *val = parse_value(p, remaining);
+        if (!val) {
+            eJSON_Delete(obj);
+            return NULL;
+        }
+
+        val->key = key;
+        eJSON_AddChild(obj, val);
+
+        skip_whitespace(p, remaining);
+        if (*remaining && **p == ',') {
+            (*p)++;
+            (*remaining)--;
+            skip_whitespace(p, remaining);
+        }
     }
+
+    if (!*remaining || **p != '}') {
+        eJSON_Delete(obj);
+        return NULL;
+    }
+    (*p)++;
+    (*remaining)--;
     return obj;
 }
 
@@ -585,27 +622,37 @@ static eJSON* parse_object(char **p, size_t *remaining)
  */
 static eJSON* parse_array(char **p, size_t *remaining)
 {
-    if(**p!='[') {
+    if (!*remaining || **p != '[') {
         return NULL;
     }
     (*p)++;
     (*remaining)--;
-    eJSON *arr = eJSON_AddArray(NULL,NULL);
-    skip_whitespace(p,remaining);
-    while(*remaining && **p!=']') {
-        eJSON *val = parse_value(p,remaining);
-        eJSON_AddChild(arr,val);
-        skip_whitespace(p,remaining);
-        if(**p==',') {
+    eJSON *arr = eJSON_AddArray(NULL, NULL);
+
+    skip_whitespace(p, remaining);
+    while (*remaining && **p != ']') {
+        eJSON *val = parse_value(p, remaining);
+        if (!val) {
+            eJSON_Delete(arr);
+            return NULL;
+        }
+
+        eJSON_AddChild(arr, val);
+
+        skip_whitespace(p, remaining);
+        if (*remaining && **p == ',') {
             (*p)++;
             (*remaining)--;
-            skip_whitespace(p,remaining);
+            skip_whitespace(p, remaining);
         }
     }
-    if(**p==']') {
-        (*p)++;
-        (*remaining)--;
+
+    if (!*remaining || **p != ']') {
+        eJSON_Delete(arr);
+        return NULL;
     }
+    (*p)++;
+    (*remaining)--;
     return arr;
 }
 
@@ -619,48 +666,48 @@ static eJSON* parse_array(char **p, size_t *remaining)
  */
 static eJSON* parse_value(char **p, size_t *remaining)
 {
-    skip_whitespace(p,remaining);
-    if(!*remaining) {
+    skip_whitespace(p, remaining);
+    if (!*remaining || **p == '\0') {
         return NULL;
     }
 
-    if(**p=='"') {
-        char *str = parse_string(p,remaining);
-        return eJSON_CreateString(NULL,str,NULL);
+    if (**p == '"') {
+        char *str = parse_string(p, remaining);
+        return str ? eJSON_CreateString(NULL, str, NULL) : NULL;
     }
-    else if(**p=='{' ) {
-        return parse_object(p,remaining);
+    else if (**p == '{') {
+        return parse_object(p, remaining);
     }
-    else if(**p=='[') {
-        return parse_array(p,remaining);
+    else if (**p == '[') {
+        return parse_array(p, remaining);
     }
-    else if(strncmp(*p,"true",4)==0) {
-        *p+=4;
-        *remaining-=4;
-        return eJSON_CreateBool(NULL,true,NULL);
+    else if (*remaining >= 4 && memcmp(*p, "true", 4) == 0) {
+        *p += 4;
+        *remaining -= 4;
+        return eJSON_CreateBool(NULL, true, NULL);
     }
-    else if(strncmp(*p,"false",5)==0) {
-        *p+=5;
-        *remaining-=5;
-        return eJSON_CreateBool(NULL,false,NULL);
+    else if (*remaining >= 5 && memcmp(*p, "false", 5) == 0) {
+        *p += 5;
+        *remaining -= 5;
+        return eJSON_CreateBool(NULL, false, NULL);
     }
-    else if(strncmp(*p,"null",4)==0) {
-        *p+=4;
-        *remaining-=4;
+    else if (*remaining >= 4 && memcmp(*p, "null", 4) == 0) {
+        *p += 4;
+        *remaining -= 4;
         eJSON *n = (eJSON*)malloc(sizeof(eJSON));
-        if(n) {
-            n->type=eJSON_Null;
-            n->key=NULL;
-            n->child=n->next=n->prev=NULL;
+        if (!n) {
+            return NULL;
         }
+        n->type = eJSON_Null;
+        n->key = NULL;
+        n->child = n->next = n->prev = NULL;
         return n;
     }
     else {
-        double num = parse_number(p,remaining);
-        return eJSON_CreateNumber(NULL,num,NULL);
+        double num = parse_number(p, remaining);
+        return eJSON_CreateNumber(NULL, num, NULL);
     }
 }
-
 /**
  * @brief Parse a JSON buffer into an eJSON tree.
  *
@@ -673,6 +720,35 @@ static eJSON* parse_value(char **p, size_t *remaining)
  */
 eJSON* eJSON_ParseBuffer(char *buf, size_t len)
 {
+    if (!buf || len == 0) {
+        return NULL;
+    }
+
+    // Find the first null terminator
+    size_t actual_len = 0;
+    while (actual_len < len && buf[actual_len] != '\0') {
+        actual_len++;
+    }
+
+    // Buffer must end exactly at first '\0'
+    if (actual_len != len) {
+        return NULL;
+    }
+
     char *p = buf;
-    return parse_value(&p,&len);
+    size_t remaining = len;
+
+    eJSON *root = parse_value(&p, &remaining);
+    if (!root) {
+        return NULL;
+    }
+
+    // Ensure no extra non-whitespace characters remain
+    skip_whitespace(&p, &remaining);
+    if (remaining != 0) {
+        eJSON_Delete(root);
+        return NULL;
+    }
+
+    return root;
 }
